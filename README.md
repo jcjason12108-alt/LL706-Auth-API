@@ -152,7 +152,9 @@ Deploy the plugin before publishing the Android version containing the manifest 
 
 ## Apple credential sharing
 
-The plugin also serves `https://www.iamll706.org/.well-known/apple-app-site-association` with the `webcredentials` association for `8VLBYL3SV8.org.iamll706.AskBruno`. It uses the same URL, JSON body, and response headers as the former IAMLL706 AASA plugin. If both plugins are active, the standalone plugin serves the document first. After updating LL706 Auth API, deactivate IAMLL706 AASA and verify that the URL still returns HTTP 200, `Content-Type: application/json`, and the same `webcredentials.apps` value without a redirect. Keep the standalone plugin installed until the replacement is verified.
+The plugin also serves `https://www.iamll706.org/.well-known/apple-app-site-association` with the `webcredentials` association for `8VLBYL3SV8.org.iamll706.AskBruno`. It uses the same URL, JSON body, and response headers as the former IAMLL706 AASA plugin.
+
+To retire the standalone plugin, first update LL706 Auth API to 0.9.33 or later. Then deactivate IAMLL706 AASA and check that the Apple association URL returns HTTP 200, `Content-Type: application/json`, and the same `webcredentials.apps` value without a redirect. If it returns 404, refresh WordPress permalink rules by saving **Settings → Permalinks** once, then check again. After the replacement works, delete the inactive IAMLL706 AASA plugin from WordPress. It has no settings or database tables to migrate. The separate GitHub repository is not needed for Auth API updates.
 
 Example reminder response:
 
