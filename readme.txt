@@ -4,16 +4,19 @@ Tags: authentication, jwt, rest api, member approval
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 0.9.27
+Stable tag: 0.9.33
 License: GPL-2.0-or-later
 
-WordPress login, manual approval, JWT auth, work-log, and work-log reminder REST endpoints for LL706 mobile and web apps.
+WordPress login, manual approval, JWT auth, work-log, and mobile credential association for LL706 apps.
 
 == Description ==
 
-LL706 Auth API powers LL706 mobile and web app authentication with hardened login, membership approval, JSON Web Token authentication, login history, remote AskBruno dashboard and login information cards, and member work-log endpoints.
+LL706 Auth API powers LL706 mobile and web app authentication with hardened login, membership approval, JSON Web Token authentication, login history, remote AskBruno dashboard and login information cards, member work-log endpoints, and Android/Apple credential association documents.
 
 == Changelog ==
+
+= 0.9.33 =
+* Serve Apple's App Site Association document after the standalone IAMLL706 AASA plugin is deactivated, preserving the same URL and JSON response.
 
 = 0.9.27 =
 * Expanded the separately keyed, read-only Work Log query route to accept any requested WordPress user ID and return active photo references. The route excludes deleted entries and photo bytes.

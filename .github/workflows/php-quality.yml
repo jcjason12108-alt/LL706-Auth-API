@@ -66,6 +66,9 @@ jobs:
           find . -type f -name '*.php' -not -path './.git/*' -print0 \
             | xargs -0 -n 1 php -l
 
+      - name: Verify Apple association compatibility
+        run: php tests/apple-app-site-association-smoke.php
+
       - name: Install PHP compatibility rules
         shell: bash
         run: |
