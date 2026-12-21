@@ -23,6 +23,7 @@ WordPress plugin that powers the LL706 mobile and web apps with hardened login, 
 - Per-user work-log reminder preferences with authenticated read/update endpoints for app-local scheduling.
 - Shared Barstow LMIT weather by work date, including daily rain in inches, cached in WordPress and refreshed from Open-Meteo without member GPS or work-log data leaving the server.
 - Public Android Digital Asset Links document at `/.well-known/assetlinks.json` so supported password managers can share saved website credentials with the Play-signed AskBruno app.
+- Public Apple App Site Association document at `/.well-known/apple-app-site-association` so supported password managers can share saved website credentials with the AskBruno iPhone app.
 - Android Restore Credentials endpoints that verify a transferred restore key and issue a new short-lived app token.
 - Top-level **LL706 Auth API** admin menu with Dashboard Form Card, Login Information Card, Login History, Work Log Photos, Overview, and Settings tabs.
 - Per-user app login summary showing each member’s latest successful app login, token status, IP, and user agent.
@@ -148,6 +149,10 @@ The plugin creates a separate weather cache table on activation or upgrade. WP-C
 The plugin serves `https://www.iamll706.org/.well-known/assetlinks.json` with the `delegate_permission/common.get_login_creds` relation for `org.iamll706.askbruno`. Its SHA-256 fingerprint is the **Google Play app-signing certificate**, not the local upload key. The Android app includes an `asset_statements` reference to this URL. This associates saved website passwords with the app; it does not create accounts, change passwords, or bypass normal WordPress login and approval checks.
 
 Deploy the plugin before publishing the Android version containing the manifest reference. Verify that the URL responds directly with HTTP 200, `Content-Type: application/json`, and no redirect. If the web server handles `/.well-known/` before WordPress, configure it to pass this path to WordPress or serve the same JSON as a static file. Then test autofill with a password saved for `www.iamll706.org` on a Play-installed build. The local `sha256.txt` is the upload certificate and must not replace the Play app-signing fingerprint in the asset links response.
+
+## Apple credential sharing
+
+The plugin also serves `https://www.iamll706.org/.well-known/apple-app-site-association` with the `webcredentials` association for `8VLBYL3SV8.org.iamll706.AskBruno`. It uses the same URL, JSON body, and response headers as the former IAMLL706 AASA plugin. If both plugins are active, the standalone plugin serves the document first. After updating LL706 Auth API, deactivate IAMLL706 AASA and verify that the URL still returns HTTP 200, `Content-Type: application/json`, and the same `webcredentials.apps` value without a redirect. Keep the standalone plugin installed until the replacement is verified.
 
 Example reminder response:
 

@@ -3,7 +3,7 @@
  * Plugin Name: LL706 Auth API
  * Plugin URI: https://github.com/jcjason12108-alt/LL706-Auth-API/
  * Description: WordPress login + manual approval + JWT auth for LL706 mobile/web apps.
- * Version: 0.9.32
+ * Version: 0.9.33
  * Requires at least: 6.0
  * Tested up to: 7.0
  * Requires PHP: 7.4
@@ -20,9 +20,10 @@ require_once __DIR__ . '/work-log-weather.php';
 require_once __DIR__ . '/work-log-photos.php';
 require_once __DIR__ . '/work-log-lineups.php';
 require_once __DIR__ . '/work-log-query.php';
+require_once __DIR__ . '/apple-app-site-association.php';
 
 if (!defined('LL706_AUTH_API_VERSION')) {
-  define('LL706_AUTH_API_VERSION', '0.9.32');
+  define('LL706_AUTH_API_VERSION', '0.9.33');
 }
 
 require_once __DIR__ . '/plugin-update-checker/plugin-update-checker.php';
@@ -754,6 +755,8 @@ function ll706_auth_api_get_current_tab() {
 }
 
 function ll706_auth_api_activate() {
+  ll706_auth_api_aasa_add_rewrite_rule();
+  flush_rewrite_rules();
   ll706_auth_api_maybe_create_log_table();
   ll706_auth_setup_work_logs_table();
   ll706_auth_photo_setup_table();
