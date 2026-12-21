@@ -69,6 +69,9 @@ jobs:
       - name: Verify Apple association compatibility
         run: php tests/apple-app-site-association-smoke.php
 
+      - name: Verify session policy
+        run: php tests/session-policy-smoke.php
+
       - name: Install PHP compatibility rules
         shell: bash
         run: |
