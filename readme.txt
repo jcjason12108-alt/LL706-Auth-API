@@ -13,6 +13,8 @@ WordPress login, manual approval, JWT auth, work-log, and mobile credential asso
 
 LL706 Auth API powers LL706 mobile and web app authentication with hardened login, membership approval, JSON Web Token authentication, login history, remote AskBruno dashboard and login information cards, member work-log endpoints, and Android/Apple credential association documents.
 
+Version 0.9.33 and later serves Apple's App Site Association document. After updating, deactivate the standalone IAMLL706 AASA plugin and confirm that `/.well-known/apple-app-site-association` still returns HTTP 200 and the expected JSON. If it returns 404, save Settings > Permalinks once to refresh rewrite rules. Once verified, the inactive standalone plugin can be deleted; it stores no site data.
+
 == Changelog ==
 
 = 0.9.33 =
