@@ -4,7 +4,7 @@ Tags: authentication, jwt, rest api, member approval
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 0.9.34
+Stable tag: 0.9.35
 License: GPL-2.0-or-later
 
 WordPress login, manual approval, JWT auth, work-log, and mobile credential association for LL706 apps.
@@ -13,11 +13,14 @@ WordPress login, manual approval, JWT auth, work-log, and mobile credential asso
 
 LL706 Auth API powers LL706 mobile and web app authentication with hardened login, membership approval, JSON Web Token authentication, login history, remote AskBruno dashboard and login information cards, member work-log endpoints, and Android/Apple credential association documents.
 
-Administrators can enable Stay Signed In for individual users from Users, their profile, or Login History. Their next sign-in issues a fixed 30-day app token. A future app version can use the optional /session/renew endpoint to renew that token while it is still valid. Login History and CSV export include Last Seen, updated when the app checks /me on startup, at most once every five minutes. Other API activity does not update Last Seen.
+Administrators can enable Stay Signed In for individual users from Users, their profile, or Login History. Their next sign-in issues a fixed 30-day app token. A future app version can use the optional /session/renew endpoint to renew that token while it is still valid. Login History and CSV export include Last Seen, updated when the app checks /me on startup, at most once every five minutes. Other API activity does not update Last Seen. Login History can be sorted by Last Login or Last Seen in either direction.
 
 Version 0.9.33 and later serves Apple's App Site Association document. After updating, deactivate the standalone IAMLL706 AASA plugin and confirm that `/.well-known/apple-app-site-association` still returns HTTP 200 and the expected JSON. If it returns 404, save Settings > Permalinks once to refresh rewrite rules. Once verified, the inactive standalone plugin can be deleted; it stores no site data.
 
 == Changelog ==
+
+= 0.9.35 =
+* Added clickable Last Login and Last Seen sorting to Login History; users without Last Seen stay at the bottom.
 
 = 0.9.34 =
 * Added per-user administrator Stay Signed In control and fixed 30-day tokens on the next sign-in.

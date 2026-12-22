@@ -27,7 +27,7 @@ WordPress plugin that powers the LL706 mobile and web apps with hardened login, 
 - Public Apple App Site Association document at `/.well-known/apple-app-site-association` so supported password managers can share saved website credentials with the AskBruno iPhone app.
 - Android Restore Credentials endpoints that verify a transferred restore key and issue a new short-lived app token.
 - Top-level **LL706 Auth API** admin menu with Dashboard Form Card, Login Information Card, Login History, Work Log Photos, Overview, and Settings tabs.
-- Per-user app login summary showing each member’s latest successful app login, Last Seen from app startup checks, token status, IP, and user agent.
+- Per-user app login summary showing each member’s latest successful app login, Last Seen from app startup checks, token status, IP, and user agent. Click Last Login or Last Seen to sort newest or oldest first; unrecorded Last Seen entries remain at the bottom.
 - CSV export for the login summary, including Last Seen.
 - Automatic login log retention cleanup with a configurable number of days.
 - Per‑user access controls rendered on the user edit screen and the Users table (Approve / Block / Auto) so admins can toggle app access in one click.
@@ -244,6 +244,10 @@ These controls write the meta key configured in the settings page so you can ren
   (replace `ll706_approved` if you changed the meta key).
 
 ## Changelog
+
+### 0.9.35
+
+- Added sorting by Last Login and Last Seen in either direction to the Login History table.
 
 ### 0.9.34
 
