@@ -3,7 +3,7 @@
  * Plugin Name: LL706 Auth API
  * Plugin URI: https://github.com/jcjason12108-alt/LL706-Auth-API/
  * Description: WordPress login + manual approval + JWT auth for LL706 mobile/web apps.
- * Version: 0.9.34
+ * Version: 0.9.35
  * Requires at least: 6.0
  * Tested up to: 7.0
  * Requires PHP: 7.4
@@ -24,7 +24,7 @@ require_once __DIR__ . '/apple-app-site-association.php';
 require_once __DIR__ . '/session-policy.php';
 
 if (!defined('LL706_AUTH_API_VERSION')) {
-  define('LL706_AUTH_API_VERSION', '0.9.34');
+  define('LL706_AUTH_API_VERSION', '0.9.35');
 }
 
 require_once __DIR__ . '/plugin-update-checker/plugin-update-checker.php';
@@ -966,7 +966,7 @@ function ll706_auth_api_record_app_open($user_id, $renewed_expires_at = 0) {
   }
 }
 
-function ll706_auth_api_get_latest_login_summary($limit = 50) {
+function ll706_auth_api_get_latest_login_summary($limit = 50, $sort = 'last_login', $order = 'desc') {
   global $wpdb;
 
   ll706_auth_api_maybe_create_log_table();
@@ -979,6 +979,12 @@ function ll706_auth_api_get_latest_login_summary($limit = 50) {
     $limit_sql = $wpdb->prepare(' LIMIT %d', $limit);
   }
 
+  $sort = in_array($sort, ['last_login', 'last_seen'], true) ? $sort : 'last_login';
+  $direction = $order === 'asc' ? 'ASC' : 'DESC';
+  $order_sql = $sort === 'last_seen'
+    ? "CASE WHEN l.last_seen_at IS NULL THEN 1 ELSE 0 END ASC, l.last_seen_at {$direction}, l.logged_in_at DESC, l.id DESC"
+    : "l.logged_in_at {$direction}, l.id DESC";
+
   return $wpdb->get_results(
       "SELECT l.id, l.user_id, l.username, l.email, l.role, l.ip_address, l.user_agent, l.logged_in_at, l.last_seen_at, l.expires_at, l.stay_signed_in, l.token_version
        FROM {$table_name} l
@@ -987,7 +993,7 @@ function ll706_auth_api_get_latest_login_summary($limit = 50) {
          FROM {$table_name}
          GROUP BY user_id
        ) latest ON latest.max_id = l.id
-       ORDER BY l.logged_in_at DESC, l.id DESC" . $limit_sql,
+       ORDER BY {$order_sql}" . $limit_sql,
     ARRAY_A
   );
 }
@@ -1355,7 +1361,11 @@ function ll706_auth_api_settings_page() {
 
   $tab = ll706_auth_api_get_current_tab();
   $opts = ll706_auth_api_get_options();
-  $login_summaries = ll706_auth_api_get_latest_login_summary(50);
+  $history_sort = isset($_GET['sort']) ? sanitize_key(wp_unslash($_GET['sort'])) : 'last_login';
+  $history_sort = in_array($history_sort, ['last_login', 'last_seen'], true) ? $history_sort : 'last_login';
+  $history_order = isset($_GET['order']) ? sanitize_key(wp_unslash($_GET['order'])) : 'desc';
+  $history_order = in_array($history_order, ['asc', 'desc'], true) ? $history_order : 'desc';
+  $login_summaries = ll706_auth_api_get_latest_login_summary(50, $history_sort, $history_order);
 
   if (isset($_POST['ll706_force_logout']) && check_admin_referer('ll706_force_logout')) {
     $opts['token_version']++;
@@ -1417,7 +1427,7 @@ switch ($tab) {
     ll706_auth_api_render_settings_tab($opts);
     break;
   case 'history':
-    ll706_auth_api_render_history_tab($login_summaries);
+    ll706_auth_api_render_history_tab($login_summaries, $history_sort, $history_order);
     break;
   case 'photos':
     ll706_auth_photo_render_admin_tab();
@@ -1975,8 +1985,10 @@ Immediately logs out all users on all devices.
 <?php
 }
 
-function ll706_auth_api_render_history_tab($login_summaries) {
+function ll706_auth_api_render_history_tab($login_summaries, $sort = 'last_login', $order = 'desc') {
   $work_log_total_count = ll706_auth_api_get_table_count(ll706_auth_work_logs_table_name());
+  $login_next_order = $sort === 'last_login' && $order === 'desc' ? 'asc' : 'desc';
+  $seen_next_order = $sort === 'last_seen' && $order === 'desc' ? 'asc' : 'desc';
 ?>
 <h2>Login History</h2>
 <p>Each user appears once with their most recent successful app login and last app-open session check. "Active" means their latest issued token has not expired or been invalidated. Last Seen updates at most once every five minutes.</p>
@@ -1996,8 +2008,8 @@ function ll706_auth_api_render_history_tab($login_summaries) {
         <th>User</th>
         <th>Email</th>
         <th>Role</th>
-        <th>Last Login</th>
-        <th>Last Seen</th>
+        <th scope="col" aria-sort="<?php echo $sort === 'last_login' ? ($order === 'desc' ? 'descending' : 'ascending') : 'none'; ?>"><a href="<?php echo esc_url(ll706_auth_api_admin_page_url('history', ['sort' => 'last_login', 'order' => $login_next_order])); ?>">Last Login<?php if ($sort === 'last_login') : ?><span aria-hidden="true"><?php echo $order === 'desc' ? ' ↓' : ' ↑'; ?></span><?php endif; ?></a></th>
+        <th scope="col" aria-sort="<?php echo $sort === 'last_seen' ? ($order === 'desc' ? 'descending' : 'ascending') : 'none'; ?>"><a href="<?php echo esc_url(ll706_auth_api_admin_page_url('history', ['sort' => 'last_seen', 'order' => $seen_next_order])); ?>">Last Seen<?php if ($sort === 'last_seen') : ?><span aria-hidden="true"><?php echo $order === 'desc' ? ' ↓' : ' ↑'; ?></span><?php endif; ?></a></th>
         <th>Stay Signed In</th>
         <th>Status</th>
         <th>IP Address</th>
