@@ -3,7 +3,7 @@
  * Plugin Name: LL706 Auth API
  * Plugin URI: https://github.com/jcjason12108-alt/LL706-Auth-API/
  * Description: WordPress login + manual approval + JWT auth for LL706 mobile/web apps.
- * Version: 0.9.33
+ * Version: 0.9.34
  * Requires at least: 6.0
  * Tested up to: 7.0
  * Requires PHP: 7.4
@@ -21,9 +21,10 @@ require_once __DIR__ . '/work-log-photos.php';
 require_once __DIR__ . '/work-log-lineups.php';
 require_once __DIR__ . '/work-log-query.php';
 require_once __DIR__ . '/apple-app-site-association.php';
+require_once __DIR__ . '/session-policy.php';
 
 if (!defined('LL706_AUTH_API_VERSION')) {
-  define('LL706_AUTH_API_VERSION', '0.9.33');
+  define('LL706_AUTH_API_VERSION', '0.9.34');
 }
 
 require_once __DIR__ . '/plugin-update-checker/plugin-update-checker.php';
@@ -172,10 +173,12 @@ add_action('edit_user_profile_update', 'll706_auth_api_save_user_access_controls
 add_filter('manage_users_columns', 'll706_auth_api_add_users_column');
 add_filter('manage_users_custom_column', 'll706_auth_api_render_users_column', 10, 3);
 add_action('admin_post_ll706_toggle_access', 'll706_auth_api_handle_toggle_access');
+add_action('admin_post_ll706_toggle_stay_signed_in', 'll706_auth_api_handle_toggle_stay_signed_in');
 add_action('admin_post_ll706_clear_login_log', 'll706_auth_api_handle_clear_login_log');
 add_action('admin_post_ll706_export_login_summary', 'll706_auth_api_handle_export_login_summary');
 add_action('admin_post_ll706_auth_api_check_updates', 'll706_auth_api_handle_check_updates');
 add_action('admin_notices', 'll706_auth_api_access_notice');
+add_action('admin_notices', 'll706_auth_api_stay_signed_in_notice');
 add_action('admin_notices', 'll706_auth_api_log_notice');
 add_action('plugins_loaded', 'll706_auth_api_maybe_create_log_table');
 add_action('plugins_loaded', 'll706_auth_maybe_upgrade_work_log_db');
@@ -842,7 +845,7 @@ function ll706_auth_api_maybe_create_log_table() {
   $table_name = ll706_auth_api_log_table_name();
   $table_exists = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $table_name));
 
-  if ($table_exists === $table_name && get_option('ll706_auth_api_db_version') === '2') {
+  if ($table_exists === $table_name && get_option('ll706_auth_api_db_version') === '3') {
     return;
   }
 
@@ -858,7 +861,9 @@ function ll706_auth_api_maybe_create_log_table() {
     ip_address varchar(100) NOT NULL DEFAULT '',
     user_agent text NULL,
     logged_in_at datetime NOT NULL,
+    last_seen_at datetime NULL,
     expires_at datetime NULL,
+    stay_signed_in tinyint(1) NOT NULL DEFAULT 0,
     token_version bigint(20) unsigned NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
     KEY user_id (user_id),
@@ -867,7 +872,7 @@ function ll706_auth_api_maybe_create_log_table() {
   ) {$charset_collate};";
 
   dbDelta($sql);
-  update_option('ll706_auth_api_db_version', '2', false);
+  update_option('ll706_auth_api_db_version', '3', false);
 }
 
 function ll706_auth_api_get_client_ip() {
@@ -899,7 +904,7 @@ function ll706_auth_api_get_client_ip() {
   return '';
 }
 
-function ll706_auth_api_record_login(WP_User $user, $role, $expires_at, $token_version) {
+function ll706_auth_api_record_login(WP_User $user, $role, $expires_at, $token_version, $stay_signed_in = false) {
   global $wpdb;
 
   ll706_auth_api_maybe_create_log_table();
@@ -916,11 +921,49 @@ function ll706_auth_api_record_login(WP_User $user, $role, $expires_at, $token_v
       'ip_address'   => ll706_auth_api_get_client_ip(),
       'user_agent'   => isset($_SERVER['HTTP_USER_AGENT']) ? substr(sanitize_text_field(wp_unslash($_SERVER['HTTP_USER_AGENT'])), 0, 65535) : '',
       'logged_in_at' => current_time('mysql', true),
+      'last_seen_at' => current_time('mysql', true),
       'expires_at'   => $expires_at_gmt,
+      'stay_signed_in' => $stay_signed_in ? 1 : 0,
       'token_version'=> (int) $token_version,
     ],
-    ['%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d']
+    ['%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%d']
   );
+}
+
+/** Record an app-open check, without counting every authenticated API request as activity. */
+function ll706_auth_api_record_app_open($user_id, $renewed_expires_at = 0) {
+  global $wpdb;
+
+  $table_name = ll706_auth_api_log_table_name();
+  $row = $wpdb->get_row(
+    $wpdb->prepare(
+      "SELECT id, last_seen_at, expires_at FROM {$table_name} WHERE user_id = %d ORDER BY id DESC LIMIT 1",
+      (int) $user_id
+    ),
+    ARRAY_A
+  );
+
+  if (!is_array($row)) return;
+
+  $updates = [];
+  $formats = [];
+  $last_seen = !empty($row['last_seen_at']) ? strtotime($row['last_seen_at'] . ' UTC') : false;
+  if (ll706_auth_api_last_seen_due($last_seen)) {
+    $updates['last_seen_at'] = current_time('mysql', true);
+    $formats[] = '%s';
+  }
+
+  $current_expiry = !empty($row['expires_at']) ? strtotime($row['expires_at'] . ' UTC') : false;
+  if ($renewed_expires_at > 0 && (!$current_expiry || $renewed_expires_at > $current_expiry)) {
+    $updates['expires_at'] = gmdate('Y-m-d H:i:s', (int) $renewed_expires_at);
+    $formats[] = '%s';
+    $updates['stay_signed_in'] = 1;
+    $formats[] = '%d';
+  }
+
+  if ($updates) {
+    $wpdb->update($table_name, $updates, ['id' => (int) $row['id']], $formats, ['%d']);
+  }
 }
 
 function ll706_auth_api_get_latest_login_summary($limit = 50) {
@@ -937,7 +980,7 @@ function ll706_auth_api_get_latest_login_summary($limit = 50) {
   }
 
   return $wpdb->get_results(
-      "SELECT l.id, l.user_id, l.username, l.email, l.role, l.ip_address, l.user_agent, l.logged_in_at, l.expires_at, l.token_version
+      "SELECT l.id, l.user_id, l.username, l.email, l.role, l.ip_address, l.user_agent, l.logged_in_at, l.last_seen_at, l.expires_at, l.stay_signed_in, l.token_version
        FROM {$table_name} l
        INNER JOIN (
          SELECT user_id, MAX(id) AS max_id
@@ -954,6 +997,10 @@ function ll706_auth_api_get_login_status_label($entry) {
   $expires_at = empty($entry['expires_at']) ? 0 : strtotime($entry['expires_at'] . ' UTC');
 
   if ((int) ($entry['token_version'] ?? 0) !== (int) $opts['token_version']) {
+    return 'Invalidated';
+  }
+
+  if (!empty($entry['stay_signed_in']) && !ll706_auth_api_user_stays_signed_in((int) $entry['user_id'])) {
     return 'Invalidated';
   }
 
@@ -1003,7 +1050,7 @@ function ll706_auth_api_run_log_cleanup() {
 
   $wpdb->query(
     $wpdb->prepare(
-      "DELETE FROM {$table_name} WHERE logged_in_at < %s",
+      "DELETE FROM {$table_name} WHERE COALESCE(last_seen_at, logged_in_at) < %s",
       $cutoff
     )
   );
@@ -1049,10 +1096,14 @@ function ll706_auth_api_update_user_access_status($user_id, $status) {
 
 function ll706_auth_api_add_users_column($columns) {
   $columns['ll706_app_access'] = 'LL706 App';
+  $columns['ll706_stay_signed_in'] = 'Stay Signed In';
   return $columns;
 }
 
 function ll706_auth_api_render_users_column($output, $column_name, $user_id) {
+  if ($column_name === 'll706_stay_signed_in') {
+    return ll706_auth_api_stay_signed_in_control($user_id);
+  }
   if ($column_name !== 'll706_app_access') return $output;
 
   $status = ll706_auth_api_get_user_access_status($user_id);
@@ -1082,6 +1133,51 @@ function ll706_auth_api_render_users_column($output, $column_name, $user_id) {
   }
 
   return $html;
+}
+
+function ll706_auth_api_user_stays_signed_in($user_id) {
+  return (string) get_user_meta($user_id, 'll706_auth_stay_signed_in', true) === '1';
+}
+
+function ll706_auth_api_stay_signed_in_control($user_id) {
+  $enabled = ll706_auth_api_user_stays_signed_in($user_id);
+  $html = '<strong>' . ($enabled ? 'Enabled' : 'Standard') . '</strong>';
+
+  if (current_user_can('manage_options') && current_user_can('edit_user', $user_id)) {
+    $url = wp_nonce_url(
+      add_query_arg([
+        'action' => 'll706_toggle_stay_signed_in',
+        'user_id' => $user_id,
+        'enabled' => $enabled ? '0' : '1',
+      ], admin_url('admin-post.php')),
+      'll706_toggle_stay_signed_in_' . $user_id
+    );
+    $html .= '<br /><a href="' . esc_url($url) . '">' . ($enabled ? 'Use standard session' : 'Keep signed in') . '</a>';
+  }
+
+  return $html;
+}
+
+function ll706_auth_api_handle_toggle_stay_signed_in() {
+  $user_id = isset($_GET['user_id']) ? absint($_GET['user_id']) : 0;
+  $enabled = isset($_GET['enabled']) ? sanitize_key(wp_unslash($_GET['enabled'])) : '';
+
+  if (!$user_id || !in_array($enabled, ['0', '1'], true)
+      || !current_user_can('manage_options') || !current_user_can('edit_user', $user_id)) {
+    wp_die('You do not have permission to perform this action.');
+  }
+
+  check_admin_referer('ll706_toggle_stay_signed_in_' . $user_id);
+
+  if ($enabled === '1') {
+    update_user_meta($user_id, 'll706_auth_stay_signed_in', 1);
+  } else {
+    delete_user_meta($user_id, 'll706_auth_stay_signed_in');
+  }
+
+  $redirect = wp_get_referer() ?: admin_url('users.php');
+  wp_safe_redirect(add_query_arg('ll706_stay_signed_in_updated', $enabled, $redirect));
+  exit;
 }
 
 function ll706_auth_api_build_access_link($user_id, $state, $label) {
@@ -1143,6 +1239,17 @@ function ll706_auth_api_access_notice() {
   echo '</p></div>';
 }
 
+function ll706_auth_api_stay_signed_in_notice() {
+  if (!current_user_can('manage_options') || !isset($_GET['ll706_stay_signed_in_updated'])) return;
+
+  $enabled = sanitize_key(wp_unslash($_GET['ll706_stay_signed_in_updated']));
+  if (!in_array($enabled, ['0', '1'], true)) return;
+
+  echo '<div class="notice notice-success is-dismissible"><p>';
+  echo esc_html($enabled === '1' ? 'Stay Signed In enabled for this user.' : 'Stay Signed In disabled. This user must sign in again if they had a persistent token.');
+  echo '</p></div>';
+}
+
 function ll706_auth_api_log_notice() {
   if (!current_user_can('manage_options')) return;
   if (!isset($_GET['ll706_log_cleared'])) return;
@@ -1186,7 +1293,7 @@ function ll706_auth_api_handle_export_login_summary() {
     wp_die('Unable to export login summary.');
   }
 
-  fputcsv($stream, ['user_id', 'username', 'email', 'role', 'last_login_gmt', 'status', 'ip_address', 'user_agent']);
+  fputcsv($stream, ['user_id', 'username', 'email', 'role', 'last_login_gmt', 'last_seen_gmt', 'status', 'ip_address', 'user_agent']);
 
   foreach ($rows as $entry) {
     fputcsv($stream, [
@@ -1195,6 +1302,7 @@ function ll706_auth_api_handle_export_login_summary() {
       $entry['email'],
       $entry['role'],
       $entry['logged_in_at'],
+      $entry['last_seen_at'],
       ll706_auth_api_get_login_status_label($entry),
       $entry['ip_address'],
       $entry['user_agent'],
@@ -1345,7 +1453,7 @@ function ll706_auth_api_render_overview_tab($opts) {
     </tr>
     <tr>
       <th>Token Flow</th>
-      <td>After a successful login, the plugin issues a JWT with a role-based expiration. The app uses that token when calling <code>/wp-json/ll706/v1/me</code>. Using <strong>Invalidate All Tokens</strong> increases the token version and forces every existing token to become invalid.</td>
+      <td>After a successful login, the plugin issues a JWT with a role-based expiration. Administrators can enable <strong>Stay Signed In</strong> for individual users to issue a fixed 30-day token at their next sign-in. A future app update can call <code>/wp-json/ll706/v1/session/renew</code> on app open to renew it. Using <strong>Invalidate All Tokens</strong> increases the token version and forces every existing token to become invalid.</td>
     </tr>
     <tr>
       <th>Ultimate Member</th>
@@ -1353,7 +1461,7 @@ function ll706_auth_api_render_overview_tab($opts) {
     </tr>
     <tr>
       <th>Login Tracking</th>
-      <td>Each successful app login records the user, role, IP address, user agent, token expiry, and login time. The <strong>Login History</strong> tab shows one row per user using the most recent successful app login.</td>
+      <td>Each successful app login records the user, role, IP address, user agent, token expiry, and login time. The <strong>Login History</strong> tab also shows when the app last checked the session through <code>/me</code> as it opened, without treating other API requests as activity. Current apps check on startup; future apps can check again when returning from the background.</td>
     </tr>
     <tr>
       <th>Retention</th>
@@ -1402,6 +1510,10 @@ function ll706_auth_api_render_overview_tab($opts) {
     <tr>
       <td><code>/login</code></td>
       <td>Authenticates the member and returns the JWT plus hydrated user data.</td>
+    </tr>
+    <tr>
+      <td><code>/session/renew</code></td>
+      <td>For future app versions: renews a Stay Signed In token when 15 days or less remain. The current apps do not call this route.</td>
     </tr>
     <tr>
       <td><code>/register</code></td>
@@ -1791,6 +1903,7 @@ Identifier embedded in login tokens. Change this if you reuse the plugin for ano
 </table>
 
 <h2>Token Lifetime</h2>
+<p>Role lifetimes apply to standard sessions. To issue a fixed 30-day token for one user, enable <strong>Stay Signed In</strong> on their WordPress user profile, in Users, or in Login History. They receive it on their next sign-in. Turning the setting off invalidates persistent tokens for that user. Current apps do not renew tokens; the optional renewal route is ready for a future app update.</p>
 <table class="form-table">
 
 <tr>
@@ -1813,7 +1926,7 @@ Identifier embedded in login tokens. Change this if you reuse the plugin for ano
 <td>
 <input type="number" min="0" name="ll706_auth_api_options[login_log_retention_days]" value="<?php echo esc_attr($opts['login_log_retention_days']); ?>" />
 <p class="description">
-How long to keep login log rows before daily cleanup removes them. Set to <code>0</code> to disable automatic cleanup.
+How long to keep login log rows after the last recorded app visit. Set to <code>0</code> to disable automatic cleanup.
 </p>
 </td>
 </tr>
@@ -1866,7 +1979,7 @@ function ll706_auth_api_render_history_tab($login_summaries) {
   $work_log_total_count = ll706_auth_api_get_table_count(ll706_auth_work_logs_table_name());
 ?>
 <h2>Login History</h2>
-<p>Each user appears once with their most recent successful app login. "Active" means their latest issued token has not expired or been invalidated.</p>
+<p>Each user appears once with their most recent successful app login and last app-open session check. "Active" means their latest issued token has not expired or been invalidated. Last Seen updates at most once every five minutes.</p>
 
 <?php if (empty($login_summaries)) : ?>
   <p>No app logins have been recorded yet.</p>
@@ -1884,6 +1997,8 @@ function ll706_auth_api_render_history_tab($login_summaries) {
         <th>Email</th>
         <th>Role</th>
         <th>Last Login</th>
+        <th>Last Seen</th>
+        <th>Stay Signed In</th>
         <th>Status</th>
         <th>IP Address</th>
         <th>User Agent</th>
@@ -1902,6 +2017,8 @@ function ll706_auth_api_render_history_tab($login_summaries) {
           <td><?php echo esc_html($entry['email']); ?></td>
           <td><?php echo esc_html($entry['role']); ?></td>
           <td><?php echo esc_html(get_date_from_gmt($entry['logged_in_at'], 'Y-m-d H:i:s')); ?></td>
+          <td><?php echo !empty($entry['last_seen_at']) ? esc_html(get_date_from_gmt($entry['last_seen_at'], 'Y-m-d H:i:s')) : 'Not recorded'; ?></td>
+          <td><?php echo ll706_auth_api_stay_signed_in_control((int) $entry['user_id']); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Helper escapes its URL and uses fixed labels. ?></td>
           <td><?php echo esc_html(ll706_auth_api_get_login_status_label($entry)); ?></td>
           <td><?php echo esc_html($entry['ip_address'] ?: 'Unknown'); ?></td>
           <td><?php echo esc_html($entry['user_agent'] ?: 'Unknown'); ?></td>
@@ -1957,6 +2074,16 @@ function ll706_auth_api_render_user_access_controls($user) {
         <p class="description">Stored under user meta key <code><?php echo esc_html($meta_key); ?></code>.</p>
       </td>
     </tr>
+    <tr>
+      <th scope="row">Stay Signed In</th>
+      <td>
+        <label>
+          <input type="checkbox" name="ll706_stay_signed_in" value="1" <?php checked(ll706_auth_api_user_stays_signed_in($user->ID)); ?> />
+          Keep this user signed in on the mobile app
+        </label>
+        <p class="description">Issues a 30-day app token on the next login. Future app versions can renew it when opened. Only administrators can change this setting. Turning it off invalidates this user's persistent token on its next request.</p>
+      </td>
+    </tr>
   </table>
 <?php
 }
@@ -1971,6 +2098,12 @@ function ll706_auth_api_save_user_access_controls($user_id) {
   if (!in_array($status, ['approved', 'pending', 'auto'], true)) return;
 
   ll706_auth_api_update_user_access_status($user_id, $status);
+
+  if (!empty($_POST['ll706_stay_signed_in'])) {
+    update_user_meta($user_id, 'll706_auth_stay_signed_in', 1);
+  } else {
+    delete_user_meta($user_id, 'll706_auth_stay_signed_in');
+  }
 }
 
 /**
@@ -2005,6 +2138,12 @@ add_action('rest_api_init', function () {
   register_rest_route('ll706/v1', '/me', [
     'methods'  => 'GET',
     'callback' => 'll706_auth_me',
+    'permission_callback' => 'll706_auth_api_require_bearer_token',
+  ]);
+
+  register_rest_route('ll706/v1', '/session/renew', [
+    'methods'  => 'POST',
+    'callback' => 'll706_auth_api_renew_session',
     'permission_callback' => 'll706_auth_api_require_bearer_token',
   ]);
 
@@ -2498,6 +2637,10 @@ function ll706_auth_get_current_user_from_request(WP_REST_Request $req) {
     return new WP_Error('access_blocked', 'App access for this user has been blocked.', ['status' => 403]);
   }
 
+  if (!empty($payload['stay_signed_in']) && !ll706_auth_api_user_stays_signed_in($user_id)) {
+    return new WP_Error('invalidated', 'Stay Signed In was disabled for this user.', ['status' => 401]);
+  }
+
   return $payload;
 }
 
@@ -2597,12 +2740,11 @@ function ll706_auth_login(WP_REST_Request $req) {
   return ll706_auth_api_issue_token_for_user($user);
 }
 
-function ll706_auth_api_issue_token_for_user(WP_User $user) {
+function ll706_auth_api_issue_token_for_user(WP_User $user, $record_login = true) {
   $opts = ll706_auth_api_get_options();
   $role = $user->roles[0] ?? 'subscriber';
-  $ttl  = ($role === 'administrator') ? $opts['token_ttl_admin']
-        : (($role === 'executive_board' || $role === 'general_chairman') ? $opts['token_ttl_exec']
-        : $opts['token_ttl_member']);
+  $stay_signed_in = ll706_auth_api_user_stays_signed_in($user->ID);
+  $ttl = ll706_auth_api_session_ttl($role, $opts, $stay_signed_in);
 
   $now = time();
   $payload = [
@@ -2610,6 +2752,7 @@ function ll706_auth_api_issue_token_for_user(WP_User $user) {
     'iat' => $now,
     'exp' => $now + $ttl,
     'ver' => $opts['token_version'],
+    'stay_signed_in' => $stay_signed_in,
     'data'=>[
       'user_id'=>$user->ID,
       'username'=>$user->user_login,
@@ -2657,7 +2800,9 @@ function ll706_auth_api_issue_token_for_user(WP_User $user) {
     $meta['Seniority_Date'][0]
     ?? ($meta['SeniorityDate'][0] ?? ($meta['seniority_date'][0] ?? null));
 
-  ll706_auth_api_record_login($user, $role, $payload['exp'], $opts['token_version']);
+  if ($record_login) {
+    ll706_auth_api_record_login($user, $role, $payload['exp'], $opts['token_version'], $stay_signed_in);
+  }
 
   return new WP_REST_Response([
     'ok'=>true,
@@ -2809,6 +2954,42 @@ function ll706_auth_register(WP_REST_Request $req) {
   ], 200);
 }
 
+/** Optional app-open renewal for future clients; existing clients keep their fixed token. */
+function ll706_auth_api_renew_session(WP_REST_Request $req) {
+  $payload = ll706_auth_get_current_user_from_request($req);
+  if (is_wp_error($payload)) {
+    return ll706_auth_error_response($payload);
+  }
+
+  $user_id = (int) $payload['data']['user_id'];
+  if (!ll706_auth_api_user_stays_signed_in($user_id)) {
+    return ll706_auth_api_json_error('stay_signed_in_disabled', 'Stay Signed In is not enabled for this user.', 403);
+  }
+
+  if (!ll706_auth_api_renewal_due($payload['exp'])) {
+    ll706_auth_api_record_app_open($user_id);
+    return new WP_REST_Response([
+      'ok' => true,
+      'renewed' => false,
+      'expires_at' => (int) $payload['exp'],
+    ], 200);
+  }
+
+  $user = get_user_by('id', $user_id);
+  if (!$user instanceof WP_User) {
+    return ll706_auth_api_json_error('invalid_user', 'The user for this token could not be found.', 401);
+  }
+  $issued = ll706_auth_api_issue_token_for_user($user, false)->get_data();
+  ll706_auth_api_record_app_open($user_id, (int) $issued['expires_at']);
+
+  return new WP_REST_Response([
+    'ok' => true,
+    'renewed' => true,
+    'token' => $issued['token'],
+    'expires_at' => $issued['expires_at'],
+  ], 200);
+}
+
 function ll706_auth_me(WP_REST_Request $req) {
   $payload = ll706_auth_get_current_user_from_request($req);
   if (is_wp_error($payload)) {
@@ -2816,6 +2997,7 @@ function ll706_auth_me(WP_REST_Request $req) {
   }
 
   $user_id = intval($payload['data']['user_id']);
+  ll706_auth_api_record_app_open($user_id);
   $meta = get_user_meta($user_id);
 
   // Base identity from token

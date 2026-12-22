@@ -12,6 +12,7 @@ WordPress plugin that powers the LL706 mobile and web apps with hardened login, 
 ## Features
 
 - Login endpoint that accepts username or email and issues signed JWT tokens with configurable TTLs per role.
+- Administrator-controlled Stay Signed In for individual users. Their next sign-in gets a fixed 30-day token; a future app update can use `/session/renew` to keep it current.
 - Member self‑registration endpoint that collects profile meta (Ultimate Member compatible) and queues the account for manual approval.
 - `/me` endpoint that validates tokens, rehydrates Ultimate Member fields, and returns the current user payload.
 - Public `/dashboard-form` endpoint for a remote-controlled Ask Bruno dashboard form card.
@@ -26,8 +27,8 @@ WordPress plugin that powers the LL706 mobile and web apps with hardened login, 
 - Public Apple App Site Association document at `/.well-known/apple-app-site-association` so supported password managers can share saved website credentials with the AskBruno iPhone app.
 - Android Restore Credentials endpoints that verify a transferred restore key and issue a new short-lived app token.
 - Top-level **LL706 Auth API** admin menu with Dashboard Form Card, Login Information Card, Login History, Work Log Photos, Overview, and Settings tabs.
-- Per-user app login summary showing each member’s latest successful app login, token status, IP, and user agent.
-- CSV export for the last-login summary.
+- Per-user app login summary showing each member’s latest successful app login, Last Seen from app startup checks, token status, IP, and user agent.
+- CSV export for the login summary, including Last Seen.
 - Automatic login log retention cleanup with a configurable number of days.
 - Per‑user access controls rendered on the user edit screen and the Users table (Approve / Block / Auto) so admins can toggle app access in one click.
 - Automatic integration with Ultimate Member approvals via the `um_after_user_is_approved` hook.
@@ -111,6 +112,7 @@ All routes live under the namespace `ll706/v1`.
 | Endpoint | Method | Description | Expected Params |
 | --- | --- | --- | --- |
 | `/login` | `POST` | Authenticate an existing member, vet approval status, and return a JWT payload. | `username` (or email), `password` |
+| `/session/renew` | `POST` | For a user marked Stay Signed In, return a replacement token when 15 days or less remain. Future app versions can call this on app open; current apps do not. | `Authorization: Bearer <token>` header |
 | `/register` | `POST` | Create a pending member and store Ultimate Member profile meta. | `username`, `password`, `email`, `first_name`, `last_name`, `local_number`, `email_opt_in` plus optional address/phone/card fields |
 | `/dashboard-form` | `GET` | Return the public dashboard form-card configuration for the app. | None |
 | `/login-info` | `GET` | Return sanitized rich text for the public AskBruno Login Information Card. | None |
@@ -219,6 +221,8 @@ Work-log responses use the same envelope:
   - **Block**: set approval meta to `0` (login denied).
   - **Auto**: remove the meta key (legacy state treated as approved until explicitly blocked).
 - **User Profile screen** displays the same radio controls. Saving updates the meta accordingly.
+- **Stay Signed In** appears on the Users table, the user profile, and Login History. Only administrators can change it. It issues a fixed 30-day token at that user's next sign-in; it does not change existing tokens. Turning it off invalidates that user's persistent token on its next request.
+- **Last Seen** in Login History and CSV updates when the app calls `/me` on startup (at most once every five minutes), as well as at sign-in. Other API calls do not count. Current apps do not check again merely when returning from the background; a future app update can do so and save renewed tokens from `/session/renew`.
 
 These controls write the meta key configured in the settings page so you can rename it to fit your data model.
 
@@ -240,6 +244,11 @@ These controls write the meta key configured in the settings page so you can ren
   (replace `ll706_approved` if you changed the meta key).
 
 ## Changelog
+
+### 0.9.34
+
+- Added administrator-controlled 30-day Stay Signed In tokens for individual users and a future-client renewal endpoint.
+- Added Last Seen to Login History and CSV using app startup session checks.
 
 ### 0.9.32
 
